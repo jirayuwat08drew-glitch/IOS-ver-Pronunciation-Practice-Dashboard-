@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Interactive Pronunciation Practice Table</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; -webkit-tap-highlight-color: transparent; }
+        .glass-panel { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border-radius: 1rem; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05); }
+        .recording-pulse { animation: pulse-red 1.5s infinite; }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            100% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+        }
+        .touch-manipulation { touch-action: manipulation; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Native SVG Icons
+        const IconVolume = () => (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+        );
+        const IconMic = () => (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line></svg>
+        );
+        const IconSquare = () => (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect></svg>
+        );
+        const IconPlay = () => (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        );
+
+        const App = () => {
+            const [step, setStep] = useState('input');
+            const [wordInput, setWordInput] = useState('cat, dog, sit, read, beach');
+            const [words, setWords] = useState([]);
+            const [results, setResults] = useState({});
+            
+            const [activeRecordingWord, setActiveRecordingWord] = useState(null);
+            const [errorMsg, setErrorMsg] = useState('');
+            
+            const mediaRecorderRef = useRef(null);
+            const audioChunksRef = useRef([]);
+            const recognitionRef = useRef(null);
+            const streamRef = useRef(null);
+            const transcriptRef = useRef('');
+
+            useEffect(() => {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SpeechRecognition) {
+                    setErrorMsg("Speech Recognition is not supported in this browser. Please use Google Chrome or Microsoft Edge.");
+                    return;
+                }
+                
+                recognitionRef.current = new SpeechRecognition();
+                recognitionRef.current.continuous = false;
+                recognitionRef.current.interimResults = true; 
+                recognitionRef.current.lang = 'en-US';
+
+                recognitionRef.current.onresult = (event) => {
+                    let finalTranscript = '';
+                    for (let i = event.resultIndex; i < event.results.length; ++i) {
+                        finalTranscript += event.results[i][0].transcript;
+                    }
+                    if (finalTranscript) {
+                        transcriptRef.current = finalTranscript.toLowerCase().replace(/[.,?!]/g, '').trim();
+                    }
+                };
+
+                recognitionRef.current.onerror = (event) => {
+                    if (event.error !== 'no-speech') console.warn("Speech recognition error:", event.error);
+                };
+            }, []);
+
+            const handleStartPractice = () => {
+                const parsedWords = wordInput.split(/[,;\n]+/).map(w => w.trim().toLowerCase()).filter(w => w);
+                if (parsedWords.length > 0) {
+                    setWords([...new Set(parsedWords)]);
+                    setStep('practice');
+                    setResults({});
+                    setErrorMsg('');
+                }
+            };
+
+            const playExampleSound = (word) => {
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel(); 
+                    const utterance = new SpeechSynthesisUtterance(word);
+                    utterance.lang = 'en-US';
+                    utterance.rate = 0.85; 
+                    window.speechSynthesis.speak(utterance);
+                } else {
+                    alert("Text-to-speech is not supported in your browser.");
+                }
+            };
+
+            const playUserVoice = (audioURL) => {
+                if (audioURL) new Audio(audioURL).play();
+            };
+
+            // ENGLISH FEEDBACK LOGIC
+            const evaluatePronunciation = (target, spoken) => {
+                if (!spoken) return { score: 1, status: 'Fail', feedback: 'No speech detected or unrecognizable.' };
+                
+                if (target === spoken) {
+                    const score = Math.floor(Math.random() * 2) + 9;
+                    return { score, status: 'Pass', feedback: 'Perfect pronunciation! All sounds match. 🎉' };
+                }
+
+                let errors = [];
+                let score = 8; 
+                
+                // Beginning Consonant
+                if (target.charAt(0) !== spoken.charAt(0)) {
+                    errors.push(`Beginning consonant error (said '${spoken.charAt(0)}' instead of '${target.charAt(0)}')`);
+                    score -= 2;
+                }
+                
+                // Ending Consonant
+                if (target.charAt(target.length - 1) !== spoken.charAt(spoken.length - 1)) {
+                    errors.push(`Ending consonant error (said '${spoken.charAt(spoken.length - 1)}' instead of '${target.charAt(target.length - 1)}')`);
+                    score -= 2;
+                }
+
+                // Vowel / Middle
+                if (target.length > 2 && spoken.length > 2) {
+                    const targetMiddle = target.substring(1, target.length - 1);
+                    const spokenMiddle = spoken.substring(1, spoken.length - 1);
+                    if (targetMiddle !== spokenMiddle && errors.length < 2) {
+                        errors.push(`Vowel/Middle sound error`);
+                        score -= 2;
+                    }
+                }
+
+                if (errors.length === 0 && target !== spoken) {
+                    errors.push("Wrong word pronounced.");
+                    score = 2;
+                }
+
+                score = Math.max(1, Math.min(10, score));
+
+                return {
+                    score,
+                    status: score >= 6 ? 'Pass' : 'Fail',
+                    feedback: errors.join(', ') + ` (You said: "${spoken}")`
+                };
+            };
+
+            const startRecording = async (word) => {
+                if (activeRecordingWord) return;
+
+                // 1. ANDROID SECURITY CHECK (English)
+                if (window.location.protocol === 'file:' || window.location.protocol === 'content:') {
+                    setErrorMsg('⚠️ Android Security Block: Your phone blocks the microphone when opening this file directly. You must upload this app to an internet server (HTTPS) like Netlify, GitHub Pages, or Vercel.');
+                    return;
+                }
+
+                setActiveRecordingWord(word);
+                setErrorMsg('');
+                transcriptRef.current = ''; 
+                audioChunksRef.current = [];
+
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    streamRef.current = stream;
+                    
+                    // 2. ANDROID FORMAT OPTIMIZATION
+                    let mimeType = '';
+                    if (MediaRecorder.isTypeSupported('audio/webm')) mimeType = 'audio/webm';
+                    else if (MediaRecorder.isTypeSupported('audio/mp4')) mimeType = 'audio/mp4';
+
+                    mediaRecorderRef.current = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+
+                    mediaRecorderRef.current.ondataavailable = (e) => {
+                        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+                    };
+
+                    mediaRecorderRef.current.onstop = () => {
+                        const audioBlob = new Blob(audioChunksRef.current, mimeType ? { type: mimeType } : {});
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        
+                        if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
+
+                        const finalTranscript = transcriptRef.current;
+                        const evaluation = evaluatePronunciation(word, finalTranscript);
+                        
+                        setResults(prev => ({
+                            ...prev,
+                            [word]: { ...evaluation, audioURL: audioUrl, transcript: finalTranscript }
+                        }));
+
+                        setActiveRecordingWord(null);
+                    };
+
+                    mediaRecorderRef.current.start();
+                    
+                    // Delay Speech Recognition slightly so Android doesn't crash from double-locking the mic
+                    setTimeout(() => {
+                        try { if (recognitionRef.current) recognitionRef.current.start(); } catch (e) {}
+                    }, 300);
+
+                } catch (err) {
+                    setActiveRecordingWord(null);
+                    setErrorMsg(`Microphone Error: ${err.message}. Please check if you have allowed microphone access in your browser.`);
+                }
+            };
+
+            const stopRecording = () => {
+                if (mediaRecorderRef.current && activeRecordingWord) {
+                    try { mediaRecorderRef.current.stop(); } catch(e) {} 
+                    try { if (recognitionRef.current) recognitionRef.current.stop(); } catch(e) {}
+                    
+                    setTimeout(() => {
+                        setActiveRecordingWord(null);
+                    }, 500);
+                }
+            };
+
+            const calculateOverallScore = () => {
+                const practicedWords = Object.keys(results);
+                if (practicedWords.length === 0) return "0.0";
+                
+                const totalScore = practicedWords.reduce((acc, word) => acc + (results[word].score), 0);
+                return (totalScore / practicedWords.length).toFixed(1);
+            };
+
+            return (
+                <div className="min-h-screen flex flex-col items-center py-6 sm:py-10 px-2 sm:px-4">
+                    <div className="w-full max-w-5xl glass-panel p-4 sm:p-8">
+                        <h1 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-2">Pronunciation Practice Dashboard</h1>
+                        <p className="text-center text-gray-500 mb-8 text-sm sm:text-base">Focus on Beginning Consonants, Vowels, and Ending Consonants</p>
+
+                        {errorMsg && (
+                            <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-6 text-sm font-semibold">
+                                {errorMsg}
+                            </div>
+                        )}
+
+                        {step === 'input' && (
+                            <div className="flex flex-col gap-4 max-w-2xl mx-auto">
+                                <label className="text-base sm:text-lg font-medium text-gray-700">Enter vocabulary words (comma separated):</label>
+                                <textarea 
+                                    className="w-full p-4 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none text-base"
+                                    rows="4"
+                                    value={wordInput}
+                                    onChange={(e) => setWordInput(e.target.value)}
+                                    placeholder="e.g. cat, dog, sit, read, beach"
+                                ></textarea>
+                                <button 
+                                    onClick={handleStartPractice}
+                                    className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-6 rounded-lg transition duration-200 mt-2 touch-manipulation shadow-md"
+                                >
+                                    Generate Practice Table
+                                </button>
+                            </div>
+                        )}
+
+                        {step === 'practice' && (
+                            <div className="w-full flex flex-col">
+                                <div className="flex flex-col sm:flex-row justify-between items-center bg-blue-50 border border-blue-200 p-4 sm:p-6 rounded-xl mb-6 shadow-sm">
+                                    <div>
+                                        <h2 className="text-lg font-bold text-blue-900">Your Progress</h2>
+                                        <p className="text-sm text-blue-700">Practiced {Object.keys(results).length} of {words.length} words</p>
+                                    </div>
+                                    <div className="mt-4 sm:mt-0 text-center">
+                                        <p className="text-xs text-blue-600 font-bold uppercase tracking-wider">Overall Score</p>
+                                        <p className="text-3xl font-extrabold text-blue-800">{calculateOverallScore()} <span className="text-lg text-blue-600 font-medium">/ 10</span></p>
+                                    </div>
+                                    <button 
+                                        onClick={() => setStep('input')} 
+                                        className="mt-4 sm:mt-0 bg-white border border-blue-300 text-blue-700 px-4 py-2 rounded-lg hover:bg-blue-100 transition text-sm font-medium touch-manipulation"
+                                    >
+                                        Edit Words
+                                    </button>
+                                </div>
+
+                                <div className="overflow-x-auto rounded-xl border border-gray-200 shadow-sm bg-white">
+                                    <table className="w-full text-left border-collapse min-w-[700px]">
+                                        <thead>
+                                            <tr className="bg-gray-100 text-gray-700 text-sm border-b border-gray-200">
+                                                <th className="p-4 font-semibold">Target Word</th>
+                                                <th className="p-4 font-semibold text-center">Example</th>
+                                                <th className="p-4 font-semibold text-center">Record</th>
+                                                <th className="p-4 font-semibold">Score / Status</th>
+                                                <th className="p-4 font-semibold">Feedback Analysis</th>
+                                                <th className="p-4 font-semibold text-center">Your Voice</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-gray-100">
+                                            {words.map((word, idx) => {
+                                                const res = results[word];
+                                                const isRecordingThis = activeRecordingWord === word;
+                                                const isRecordingAny = activeRecordingWord !== null;
+
+                                                return (
+                                                    <tr key={idx} className="hover:bg-gray-50 transition duration-150">
+                                                        
+                                                        <td className="p-4">
+                                                            <span className="text-lg font-bold text-gray-900 capitalize">{word}</span>
+                                                        </td>
+                                                        
+                                                        <td className="p-4 text-center">
+                                                            <button 
+                                                                onClick={() => playExampleSound(word)}
+                                                                className="p-2.5 bg-indigo-50 text-indigo-600 rounded-full hover:bg-indigo-100 transition shadow-sm touch-manipulation mx-auto flex items-center justify-center"
+                                                                title={`Listen to ${word}`}
+                                                            >
+                                                                <IconVolume />
+                                                            </button>
+                                                        </td>
+                                                        
+                                                        <td className="p-4 text-center">
+                                                            <button 
+                                                                onClick={() => isRecordingThis ? stopRecording() : startRecording(word)}
+                                                                disabled={isRecordingAny && !isRecordingThis}
+                                                                className={`p-3 rounded-full text-white shadow-md transition touch-manipulation flex items-center justify-center mx-auto
+                                                                    ${isRecordingThis ? 'bg-red-500 recording-pulse' : 'bg-blue-600 hover:bg-blue-700'} 
+                                                                    ${isRecordingAny && !isRecordingThis ? 'opacity-50 cursor-not-allowed bg-gray-400' : ''}
+                                                                `}
+                                                                title={isRecordingThis ? "Tap to Stop" : "Tap to Record"}
+                                                            >
+                                                                {isRecordingThis ? <IconSquare /> : <IconMic />}
+                                                            </button>
+                                                        </td>
+                                                        
+                                                        <td className="p-4">
+                                                            {res ? (
+                                                                <div className="flex flex-col gap-1">
+                                                                    <span className="text-base font-bold text-gray-800">{res.score} / 10</span>
+                                                                    <span className={`inline-block px-2 py-1 rounded text-xs font-bold w-max ${res.status === 'Pass' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                                                                        {res.status}
+                                                                    </span>
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-gray-400 text-sm italic">Not practiced</span>
+                                                            )}
+                                                        </td>
+                                                        
+                                                        <td className="p-4 text-sm text-gray-700 max-w-xs">
+                                                            {res ? res.feedback : '-'}
+                                                        </td>
+                                                        
+                                                        <td className="p-4 text-center">
+                                                            {res && res.audioURL ? (
+                                                                <button 
+                                                                    onClick={() => playUserVoice(res.audioURL)}
+                                                                    className="p-2.5 bg-gray-100 text-gray-700 rounded-full hover:bg-gray-200 transition touch-manipulation mx-auto flex items-center justify-center"
+                                                                    title="Play Your Recording"
+                                                                >
+                                                                    <IconPlay />
+                                                                </button>
+                                                            ) : (
+                                                                <span className="text-gray-300">-</span>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
